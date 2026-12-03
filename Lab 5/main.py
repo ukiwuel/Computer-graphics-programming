@@ -223,9 +223,13 @@ def weiler_atherton(rings, win):
             if abs(a[0] - b[0]) > EPS or abs(a[1] - b[1]) > EPS:
                 sub.append((a, b))
 
+    on_bound = lambda p: (abs(p[0] - xmin) <= EPS or abs(p[0] - xmax) <= EPS
+                          or abs(p[1] - ymin) <= EPS or abs(p[1] - ymax) <= EPS)
     kept = []
     for a, b in sub:
         mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        if not (xmin + EPS < mx < xmax - EPS and ymin + EPS < my < ymax - EPS):
+            continue
         dx, dy = b[0] - a[0], b[1] - a[1]
         L = (dx * dx + dy * dy) ** 0.5
         nx, ny = -dy / L, dx / L
@@ -233,89 +237,55 @@ def weiler_atherton(rings, win):
         inr = point_in_even_odd(mx - off * nx, my - off * ny, orig)
         if inl == inr:
             continue
-        if inr:
-            a, b = b, a
-            dx, dy = -dx, -dy
-        on_b = None
-        if abs(my - ymin) <= EPS and xmin - EPS <= mx <= xmax + EPS:
-            on_b = "b"
-        elif abs(mx - xmax) <= EPS and ymin - EPS <= my <= ymax + EPS:
-            on_b = "r"
-        elif abs(my - ymax) <= EPS and xmin - EPS <= mx <= xmax + EPS:
-            on_b = "t"
-        elif abs(mx - xmin) <= EPS and ymin - EPS <= my <= ymax + EPS:
-            on_b = "l"
-        if on_b:
-            ccw = {"b": dx > 0, "r": dy > 0, "t": dx < 0, "l": dy < 0}[on_b]
-            if ccw:
-                kept.append((a, b))
-        elif (xmin + EPS < mx < xmax - EPS) and (ymin + EPS < my < ymax - EPS):
-            kept.append((a, b))
+        kept.append((a, b) if inl else (b, a))
 
+    extra = {p for e in sub for p in e if on_bound(p)}
+    for i, (c0, c1) in enumerate(sides):
+        pts = [c0, c1]
+        for p in extra:
+            if (abs(p[1] - c0[1]) <= EPS if c0[1] == c1[1] else abs(p[0] - c0[0]) <= EPS):
+                lo_hi = (min(c0[0], c1[0]) - EPS <= p[0] <= max(c0[0], c1[0]) + EPS and
+                         min(c0[1], c1[1]) - EPS <= p[1] <= max(c0[1], c1[1]) + EPS)
+                if lo_hi:
+                    pts.append(p)
+        pts = sorted(set(pts), key=lambda p: (p[0] - c0[0]) ** 2 + (p[1] - c0[1]) ** 2)
+        ex, ey = c1[0] - c0[0], c1[1] - c0[1]
+        el = (ex * ex + ey * ey) ** 0.5
+        nx, ny = -ey / el, ex / el
+        for a, b in zip(pts, pts[1:]):
+            if abs(a[0] - b[0]) <= EPS and abs(a[1] - b[1]) <= EPS:
+                continue
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            if point_in_even_odd(mx + off * nx, my + off * ny, orig):
+                kept.append((a, b))
+
+    import math
     out_edges = {}
-    ends = set()
     for i, (a, b) in enumerate(kept):
         out_edges.setdefault(a, []).append(i)
-        ends.add(b)
     used = [False] * len(kept)
-
-    def follow(start_idx):
-        path = [kept[start_idx][0]]
-        i = start_idx
-        while True:
-            used[i] = True
-            path.append(kept[i][1])
-            nxt = [j for j in out_edges.get(kept[i][1], []) if not used[j]]
-            if not nxt:
-                return path
-            i = nxt[0]
-
-    open_paths = []
-    for i, (a, b) in enumerate(kept):
-        if not used[i] and a not in ends:
-            open_paths.append(follow(i))
-    closed = []
-    for i in range(len(kept)):
-        if not used[i]:
-            closed.append(follow(i)[:-1])
-
     result = []
-    remaining = list(range(len(open_paths)))
-    while remaining:
-        first = remaining.pop(0)
-        ring = list(open_paths[first])
-        cur = first
-        while True:
-            te = _perimeter_t(open_paths[cur][-1], win)
-            best, bd = None, None
-            cands = remaining + [first]
-            for j in cands:
-                ts = _perimeter_t(open_paths[j][0], win)
-                d = (ts - te) % P
-                if d > P - EPS:
-                    d = 0.0
-                if bd is None or d < bd - EPS:
-                    best, bd = j, d
-            cs = []
-            for c in corners:
-                dc = (_perimeter_t(c, win) - te) % P
-                if EPS < dc < bd - EPS:
-                    cs.append((dc, c))
-            ring += [c for _, c in sorted(cs)]
-            if best == first:
+    for st in range(len(kept)):
+        if used[st]:
+            continue
+        ring = []
+        i = st
+        while not used[i]:
+            used[i] = True
+            a, b = kept[i]
+            ring.append(a)
+            cand = [j for j in out_edges.get(b, []) if not used[j]]
+            if not cand:
                 break
-            remaining.remove(best)
-            ring += open_paths[best]
-            cur = best
+            if len(cand) > 1:
+                din = math.atan2(b[1] - a[1], b[0] - a[0])
+                def turn(j):
+                    c, d = kept[j]
+                    t = math.atan2(d[1] - c[1], d[0] - c[0]) - din
+                    return (t + math.pi) % (2 * math.pi) - math.pi
+                cand.sort(key=turn)
+            i = cand[0]
         result.append(ring)
-    result += closed
-
-    if not open_paths and not any(
-            any(abs(p[0] - xmin) <= EPS or abs(p[0] - xmax) <= EPS
-                or abs(p[1] - ymin) <= EPS or abs(p[1] - ymax) <= EPS for p in r)
-            for r in closed):
-        if point_in_even_odd(xmin + off, ymin + off, orig):
-            result.append(list(corners))
 
     clean = []
     for r in result:
@@ -405,15 +375,21 @@ def self_test():
             r = f(*s, win)
             ok = (r is None and exp is None) or (r and exp and all(abs(a - b) < 1e-6 for a, b in zip(r, exp)))
             assert ok, (f.__name__, s, r, exp)
-    # ромб (выпуклый)
     r = cyrus_beck(-5, 0, 5, 0, [(0, -2), (2, 0), (0, 2), (-2, 0)])
     assert r and abs(r[0] + 2) < 1e-6 and abs(r[2] - 2) < 1e-6
+    P = PRESETS["weiler_atherton"]
+    areas = [sorted(round(abs(ring_area(r)), 4) for r in weiler_atherton([p["subj"]], tuple(p["rect"])))
+             for p in P]
+    assert areas[0] == [16.0, 16.0] and areas[2] == [50.0] and areas[3] == [56.0], areas
+    assert len(areas[1]) == 1 and areas[1][0] < 7 * 14 * 1.0, areas
+    t = weiler_atherton([[(5, 5), (10, 10), (15, 5)]], (0, 0, 10, 10))
+    assert len(t) == 1 and abs(abs(ring_area(t[0])) - 12.5) < 1e-6, t
     print("Все тесты пройдены")
 
 
 ALGOS = (("Лианг-Барски", "liang_barsky"),
          ("Коэн-Сазерленд", "cohen_sutherland"),
-         ("Сайрус-Бек (выпуклый многоуг.)", "cyrus_beck"),
+         ("Кирус-Бек (выпуклый многоуг.)", "cyrus_beck"),
          ("Уайлер-Атертон (многоугольник)", "weiler_atherton"))
 NOTES = {
     "liang_barsky": "Лианг-Барски: P(u) = P1 + u(P2-P1), u в [0,1]. p = (-dx, dx, -dy, dy), q - расстояние от P1 до "
@@ -422,11 +398,41 @@ NOTES = {
     "cohen_sutherland": "Коэн-Сазерленд: 4-битные коды концов (лево, право, низ, верх). Оба 0 - принять; "
                         "общий бит - отбросить; иначе конец с ненулевым кодом переносится на границу, "
                         "пересечение - из явного уравнения прямой y = k(x-x1)+y1.",
-    "cyrus_beck": "Сайрус-Бек: для каждого ребра выпуклого многоугольника параметр t через скалярное произведение "
+    "cyrus_beck": "Кирус-Бек: для каждого ребра выпуклого многоугольника параметр t через скалярное произведение "
                   "с внутренней нормалью: n·d > 0 - вход (t0 = max), n·d < 0 - выход (t1 = min).",
     "weiler_atherton": "Уайлер-Атертон: контур многоугольника разбивается точками пересечения с окном на входы и "
                        "выходы; от выхода обход идёт по границе окна (против часовой) до следующего входа. "
                        "Работает для вогнутых и самопересекающихся многоугольников, результат может распасться на части.",
+}
+
+SEG_WIN = [
+    [1, 1, 6, 5],
+    [-5, -2, -2, 4],
+    [-3, 1, 11, 5],
+    [-2, -3, 4, 9],
+    [-3, -3, 9, 9],
+    [-3, 0, 11, 0],
+    [0, -2, 0, 8],
+    [-2, 8, 10, 8],
+    [-3, 4, 3, 11],
+    [8, 6, 8, 6],
+    [11, 2, 11, 2],
+]
+PRESETS = {
+    "liang_barsky": [{"segs": SEG_WIN, "rect": [0, 0, 8, 6]}],
+    "cohen_sutherland": [{"segs": SEG_WIN, "rect": [0, 0, 8, 6]}],
+    "cyrus_beck": [{
+        "segs": [[-6, 0, 14, 4], [2, 0, 8, 3], [-8, -5, -4, -1], [-4, -2, 12, -2],
+                 [10, -3, 10, 9], [-3, 6, 12, 6], [10, 6, 10, 6], [-4, 2, 12, 2],
+                 [0, 8, 12, 8], [3, -5, 3, 9]],
+        "poly": [(0, -2), (6, -2), (10, 2), (10, 6), (4, 6), (-2, 2)]}],
+    "weiler_atherton": [
+        {"subj": [(-6, -3), (9, -3), (9, 10), (5, 10), (5, 1), (-2, 1), (-2, 10), (-6, 10)],
+         "rect": [-8, 3, 11, 7]},
+        {"subj": [(-6, -5), (0, 10), (6, -5), (-9, 5), (9, 5)], "rect": [-7, -3, 7, 8]},
+        {"subj": [(-5, -5), (15, 15), (15, -5)], "rect": [0, 0, 10, 10]},
+        {"subj": [(-10, -10), (12, -10), (12, 12), (-10, 12)], "rect": [-3, -3, 4, 5]},
+    ],
 }
 
 
@@ -435,11 +441,10 @@ class App:
         self.root = root
         root.title("Отсечение - лабораторная 5")
         self.cell = CELL_DEFAULT
-        self.segs = [[-8, 2, 14, 9], [1, 1, 3, 3], [0, 5, 0, 12], [-5, -5, 15, 15],
-                     [4, 4, 4, 4], [-6, -6, -1, -2], [-3, 8, 12, 8], [0, -3, 0, 3]]
-        self.rects = {"seg": [0, 0, 8, 6], "wa": [-8, 3, 11, 7]}
-        self.poly = [(2, -3), (9, 0), (7, 7), (-1, 6)]
-        self.subj = [(-6, -3), (9, -3), (9, 10), (5, 10), (5, 1), (-2, 1), (-2, 10), (-6, 10)]
+        import copy
+        self.state = {k: copy.deepcopy(v[0]) for k, v in PRESETS.items()}
+        self.pidx = {k: 0 for k in PRESETS}
+        self.info = ""
         self.algo = tk.StringVar(value="liang_barsky")
         self.drag = None
 
@@ -448,7 +453,8 @@ class App:
         for text, val in ALGOS:
             tk.Radiobutton(top, text=text, variable=self.algo, value=val,
                            command=self.on_algo).pack(side=tk.LEFT, padx=5)
-        tk.Button(top, text="Clear", command=self.clear).pack(side=tk.LEFT, padx=10)
+        tk.Button(top, text="Очистить", command=self.clear).pack(side=tk.LEFT, padx=10)
+        tk.Button(top, text="Пример", command=self.next_preset).pack(side=tk.LEFT)
 
         zf = tk.Frame(root)
         zf.pack()
@@ -498,6 +504,8 @@ class App:
         c.bind("<Motion>", self.motion)
         c.bind("<Control-MouseWheel>", lambda e: self.zoom.set(
             max(CELL_MIN, min(CELL_MAX, self.cell + (1 if e.delta > 0 else -1)))))
+        c.bind("<Control-Button-4>", lambda e: self.zoom.set(min(CELL_MAX, self.cell + 1)))
+        c.bind("<Control-Button-5>", lambda e: self.zoom.set(max(CELL_MIN, self.cell - 1)))
         self.sync_text()
         self.redraw()
         self.center_view()
@@ -506,13 +514,23 @@ class App:
     def mode(self):
         return self.algo.get()
 
-    @property
-    def rect(self):
-        return self.rects["wa" if self.mode == "weiler_atherton" else "seg"]
+    def _prop(key):
+        return property(lambda self: self.state[self.mode].get(key, []),
+                        lambda self, v: self.state[self.mode].__setitem__(key, v))
 
-    @rect.setter
-    def rect(self, v):
-        self.rects["wa" if self.mode == "weiler_atherton" else "seg"] = v
+    rect, segs, poly, subj = _prop("rect"), _prop("segs"), _prop("poly"), _prop("subj")
+
+    def next_preset(self):
+        import copy
+        m = self.mode
+        self.pidx[m] = (self.pidx[m] + 1) % len(PRESETS[m])
+        self.state[m] = copy.deepcopy(PRESETS[m][self.pidx[m]])
+        self.sync_text()
+        self.redraw()
+
+    def set_info(self, t):
+        self.info = t
+        self.status.config(text=t)
 
     def sx(self, x): return MARGIN_L + (x - X_MIN) * self.cell
     def sy(self, y): return MARGIN_T + (Y_MAX - y) * self.cell
@@ -576,7 +594,7 @@ class App:
                 self.segs = [list(p[:4]) for p in items]
                 self.rect = self.norm_rect(rows[1 + n])
         except (ValueError, IndexError):
-            self.status.config(text="Ошибка формата данных")
+            self.set_info("Ошибка формата данных")
             return
         self.redraw()
 
@@ -654,7 +672,7 @@ class App:
         c.delete("all")
         self.draw_grid()
         self.note.config(text=NOTES[m])
-        self.status.config(text="")
+        self.set_info("")
         if m == "cyrus_beck":
             c.create_polygon(*self.flat(self.poly), outline=C_WIN, fill="", width=2)
             handles = self.poly
@@ -684,7 +702,7 @@ class App:
                 else:
                     self.line(r, fill=C_VIS, width=3)
         if not ok:
-            self.status.config(text="Многоугольник не выпуклый или вырожденный - отсечение недоступно")
+            self.set_info("Многоугольник не выпуклый или вырожденный - отсечение недоступно")
 
     def draw_wa(self):
         c = self.canvas
@@ -697,9 +715,10 @@ class App:
             self.dot(p[0], p[1], 3, outline=C_SRC)
         if n >= 3:
             res = self.wa_result()
-            for r in res:
-                c.create_polygon(*self.flat(r), fill=C_FILL, outline=C_VIS, width=3)
-            self.status.config(text=f"Частей в результате: {len(res)}")
+            for r in sorted(res, key=lambda r: -ring_area(r)):  # дыры (по часовой) рисуем белым поверх
+                c.create_polygon(*self.flat(r), fill=C_FILL if ring_area(r) > 0 else "white",
+                                 outline=C_VIS, width=3)
+            self.set_info(f"Частей в результате: {len(res)}")
 
     def wa_result(self):
         return weiler_atherton([self.subj], tuple(self.rect))
@@ -762,7 +781,7 @@ class App:
 
     def motion(self, e):
         x, y = self.to_world(e)
-        self.status.config(text=f"Курсор: узел ({x}, {y})")
+        self.status.config(text=f"{self.info}    Курсор: узел ({x}, {y})")
 
     def show_trace(self):
         m = self.mode
@@ -778,7 +797,7 @@ class App:
                 out += [f"  ({p[0]:g}, {p[1]:g})" for p in r]
         else:
             if not self.window_ok():
-                self.status.config(text="Многоугольник не выпуклый")
+                self.set_info("Многоугольник не выпуклый")
                 return
             for i, s in enumerate(self.segs):
                 out.append(f"Отрезок {i + 1}: ({s[0]:g},{s[1]:g}) -> ({s[2]:g},{s[3]:g}),"
